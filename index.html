@@ -102,7 +102,7 @@
                 visibility: visible;
             }
             #a4-document {
-                position: absolute;
+                position: fixed;
                 left: 0;
                 top: 0;
                 width: 210mm !important;
@@ -111,6 +111,29 @@
                 padding: 20mm 15mm 20mm 30mm !important;
                 box-shadow: none !important;
                 border: none !important;
+                background: white !important;
+            }
+            /* Đảm bảo ngắt trang tự nhiên khi biên bản dài hơn 1 trang A4 */
+            @supports (position: static) {
+                header, main > section:first-child, main > section:last-child > div:first-child, #ai-loading, #toast {
+                    display: none !important;
+                }
+                main {
+                    display: block !important;
+                    padding: 0 !important;
+                    margin: 0 !important;
+                    max-width: none !important;
+                }
+                .a4-wrapper {
+                    background: none !important;
+                    border: none !important;
+                    padding: 0 !important;
+                    margin: 0 !important;
+                }
+                #a4-document {
+                    position: static !important;
+                    visibility: visible !important;
+                }
             }
             @page {
                 size: A4 portrait;
@@ -165,6 +188,12 @@
                     <i id="meta-chevron" class="fa-solid fa-chevron-down text-slate-400 transition-transform duration-200"></i>
                 </button>
                 <div id="meta-fields" class="hidden mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-medium text-indigo-700 mb-1">
+                            <i class="fa-solid fa-key mr-1"></i>Gemini API Key (Tự động lưu trên trình duyệt)
+                        </label>
+                        <input id="inp-api-key" type="password" placeholder="Dán mã AIzaSy... vào đây (nếu chạy trên Netlify/Google Sites)" class="w-full px-3 py-2 rounded-lg border border-indigo-300 bg-indigo-50/40 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-500 mb-1">Cơ quan chủ quản</label>
                         <input id="inp-parent-org" type="text" placeholder="VD: UBND TP. HỒ CHÍ MINH" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
@@ -402,6 +431,18 @@
             chevron.classList.toggle('rotate-180');
         });
 
+        // Lưu & khôi phục Gemini API Key từ localStorage
+        const apiKeyInput = document.getElementById('inp-api-key');
+        try {
+            const savedKey = localStorage.getItem('gemini_api_key');
+            if (savedKey) apiKeyInput.value = savedKey;
+            apiKeyInput.addEventListener('input', () => {
+                localStorage.setItem('gemini_api_key', apiKeyInput.value.trim());
+            });
+        } catch (e) {
+            // Bỏ qua nếu trình duyệt chặn localStorage trong iframe
+        }
+
         // ==========================================
         // 2. NHẬN DIỆN GIỌNG NÓI TIẾNG VIỆT (WEB SPEECH API)
         // ==========================================
@@ -462,10 +503,17 @@
             };
 
             recognition.onerror = (event) => {
-                if (event.error === 'not-allowed') {
-                    showToast('Vui lòng cấp quyền truy cập micro cho trình duyệt.', 'error');
+                if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                    showToast('Quyền Micro bị chặn. Vui lòng cấp quyền truy cập micro cho trình duyệt.', 'error');
                     shouldContinue = false;
-                } else if (event.error !== 'no-speech') {
+                    isRecording = false;
+                    resetRecordUI();
+                } else if (event.error === 'audio-capture') {
+                    showToast('Không tìm thấy thiết bị Micro.', 'error');
+                    shouldContinue = false;
+                    isRecording = false;
+                    resetRecordUI();
+                } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
                     showToast('Lỗi nhận diện giọng nói: ' + event.error, 'warning');
                 }
             };
@@ -473,11 +521,16 @@
             recognition.onend = () => {
                 isRecording = false;
                 if (shouldContinue) {
-                    try {
-                        recognition.start();
-                    } catch (e) {
-                        resetRecordUI();
-                    }
+                    setTimeout(() => {
+                        if (shouldContinue && !isRecording) {
+                            try {
+                                recognition.start();
+                            } catch (e) {
+                                shouldContinue = false;
+                                resetRecordUI();
+                            }
+                        }
+                    }, 150);
                 } else {
                     resetRecordUI();
                 }
@@ -547,7 +600,8 @@
         const a4Doc = document.getElementById('a4-document');
 
         async function callGeminiWithRetry(payload, maxRetries = 3) {
-            const apiKey = "";
+            const userKey = apiKeyInput ? apiKeyInput.value.trim() : '';
+            const apiKey = userKey || "";
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
             
             for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -558,7 +612,9 @@
                         body: JSON.stringify(payload)
                     });
                     if (!response.ok) {
-                        throw new Error(`HTTP error! status: ${response.status}`);
+                        const errData = await response.json().catch(() => ({}));
+                        const errMsg = errData?.error?.message || `HTTP error! status: ${response.status}`;
+                        throw new Error(errMsg);
                     }
                     return await response.json();
                 } catch (err) {
@@ -615,6 +671,7 @@ Chế độ xử lý hiện tại: ${aiMode === 'proofread' ? 'Chỉ sửa chín
 
             aiLoading.classList.remove('hidden');
             btnProcessAI.disabled = true;
+            btnProcessAI.classList.add('opacity-70', 'cursor-not-allowed');
 
             try {
                 const payload = {
@@ -626,8 +683,13 @@ Chế độ xử lý hiện tại: ${aiMode === 'proofread' ? 'Chỉ sửa chín
                 const candidate = result?.candidates?.[0];
                 let generatedHtml = candidate?.content?.parts?.[0]?.text || '';
 
-                // Làm sạch markdown backticks nếu có
-                generatedHtml = generatedHtml.replace(/^```html\s*/i, '').replace(/```$/i, '').trim();
+                // Làm sạch toàn bộ thẻ markdown ```html ... ``` nếu có
+                const matchBlock = generatedHtml.match(/```(?:html)?\s*([\s\S]*?)```/i);
+                if (matchBlock) {
+                    generatedHtml = matchBlock[1].trim();
+                } else {
+                    generatedHtml = generatedHtml.replace(/^```html\s*/i, '').replace(/```$/i, '').trim();
+                }
 
                 if (generatedHtml) {
                     a4Doc.innerHTML = generatedHtml;
@@ -637,10 +699,11 @@ Chế độ xử lý hiện tại: ${aiMode === 'proofread' ? 'Chỉ sửa chín
                 }
             } catch (error) {
                 console.error('Gemini API Error:', error);
-                showToast('Có lỗi khi kết nối Gemini AI. Vui lòng thử lại.', 'error');
+                showToast('Lỗi kết nối Gemini AI. Hãy kiểm tra lại API Key trong mục "Thông tin tiêu đề văn bản".', 'error');
             } finally {
                 aiLoading.classList.add('hidden');
                 btnProcessAI.disabled = false;
+                btnProcessAI.classList.remove('opacity-70', 'cursor-not-allowed');
             }
         });
 
