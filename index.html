@@ -601,7 +601,7 @@
 
         async function callGeminiWithRetry(payload, maxRetries = 3) {
             const userKey = apiKeyInput ? apiKeyInput.value.trim() : '';
-            const apiKey = userKey || "";
+            const apiKey = userKey || "AQ.Ab8RN6Ite9y8r5vmfwpJ_qse__B64mEuv855GPpfme_WjoLK2A";
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
             
             for (let attempt = 0; attempt < maxRetries; attempt++) {
